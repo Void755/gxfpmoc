@@ -253,6 +253,38 @@ fail:
 	return r;
 }
 
+const char *gxfp_tool_error_string(const struct gxfp_tool *tool, int last_error,
+				   char *buf, size_t buf_len)
+{
+	const struct gxfp_tool_impl *t;
+
+	if (!buf || buf_len == 0)
+		return "error";
+	t = (const struct gxfp_tool_impl *)tool->impl;
+	if (t && last_error == 0 &&
+	    gxfp_tls_session_state(&t->tls) == GXFP_TLS_HS_ERROR)
+		last_error = gxfp_tls_session_error(&t->tls);
+	if (t && gxfp_tls_session_state(&t->tls) == GXFP_TLS_HS_ERROR &&
+	    last_error == gxfp_tls_session_error(&t->tls)) {
+		enum gxfp_tls_error_domain domain =
+			gxfp_tls_session_error_domain(&t->tls);
+		const char *s = gxfp_tls_session_error_string(&t->tls, buf, buf_len);
+
+		if (s && domain != GXFP_TLS_ERROR_NONE) {
+			snprintf(buf + strlen(buf), buf_len - strlen(buf),
+				" [domain=%s]", gxfp_tls_error_domain_name(domain));
+			return buf;
+		}
+	}
+	if (last_error < 0) {
+		const char *s = strerror(-last_error);
+		snprintf(buf, buf_len, "%s", s ? s : "Unknown error");
+		return buf;
+	}
+	snprintf(buf, buf_len, "Unknown error");
+	return buf;
+}
+
 void gxfp_tool_close(struct gxfp_tool *tool)
 {
 	struct gxfp_tool_impl *t;

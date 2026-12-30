@@ -26,6 +26,9 @@ int gxfp_tool_set_fpn_enabled(struct gxfp_tool *tool, int enabled);
 
 int gxfp_tool_activate(struct gxfp_tool *tool, int timeout_ms);
 
+const char *gxfp_tool_error_string(const struct gxfp_tool *tool,
+				   int last_error, char *buf, size_t buf_len);
+
 int gxfp_tool_wait_finger(struct gxfp_tool *tool, int present, int timeout_ms);
 
 int gxfp_tool_capture(struct gxfp_tool *tool,

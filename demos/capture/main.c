@@ -359,7 +359,10 @@ int main(int argc, char **argv)
 
 	rc = gxfp_tool_activate(&tool, (int)timeout_ms);
 	if (rc < 0) {
-		fprintf(stderr, "activate failed: %s\n", strerror(-rc));
+		char errbuf[256];
+
+		fprintf(stderr, "activate failed: %s\n",
+			gxfp_tool_error_string(&tool, rc, errbuf, sizeof(errbuf)));
 		gxfp_tool_close(&tool);
 		return 1;
 	}

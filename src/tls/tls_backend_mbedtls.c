@@ -192,12 +192,18 @@ int gxfp_tls_backend_feed_cipher_record(struct gxfp_tls_backend *e,
 	return rxq_push(e, rec, rec_len);
 }
 
-int gxfp_tls_backend_handshake_step(struct gxfp_tls_backend *e)
+int gxfp_tls_backend_handshake_step(struct gxfp_tls_backend *e,
+				    enum gxfp_tls_backend_error_domain *out_domain)
 {
 	int r;
 
-	if (!e)
+	if (out_domain)
+		*out_domain = GXFP_TLS_BACKEND_ERR_NONE;
+	if (!e) {
+		if (out_domain)
+			*out_domain = GXFP_TLS_BACKEND_ERR_ERRNO;
 		return -EINVAL;
+	}
 	if (e->hs_done)
 		return 1;
 
@@ -208,18 +214,26 @@ int gxfp_tls_backend_handshake_step(struct gxfp_tls_backend *e)
 	}
 	if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)
 		return -EAGAIN;
+	if (out_domain)
+		*out_domain = GXFP_TLS_BACKEND_ERR_MBEDTLS;
 	return r;
 }
 
 int gxfp_tls_backend_pull_plain(struct gxfp_tls_backend *e,
-			      uint8_t *out,
-			      size_t out_cap,
-			      size_t *out_len)
+				      uint8_t *out,
+				      size_t out_cap,
+				      size_t *out_len,
+				      enum gxfp_tls_backend_error_domain *out_domain)
 {
 	int r;
 
-	if (!e || !out || out_cap == 0 || !out_len)
+	if (out_domain)
+		*out_domain = GXFP_TLS_BACKEND_ERR_NONE;
+	if (!e || !out || out_cap == 0 || !out_len) {
+		if (out_domain)
+			*out_domain = GXFP_TLS_BACKEND_ERR_ERRNO;
 		return -EINVAL;
+	}
 	*out_len = 0;
 
 	r = mbedtls_ssl_read(&e->ssl, out, out_cap);
@@ -229,15 +243,19 @@ int gxfp_tls_backend_pull_plain(struct gxfp_tls_backend *e,
 	}
 	if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)
 		return -EAGAIN;
-	if (r == 0)
+	if (r == 0) {
+		if (out_domain)
+			*out_domain = GXFP_TLS_BACKEND_ERR_ERRNO;
 		return -EPIPE;
+	}
+	if (out_domain)
+		*out_domain = GXFP_TLS_BACKEND_ERR_MBEDTLS;
 	return r;
 }
 
-const char *gxfp_tls_backend_strerror(int err, char *buf, size_t buf_len)
+const char *gxfp_tls_backend_mbedtls_strerror(int err, char *buf, size_t buf_len)
 {
 	int pos;
-	const char *s;
 
 	if (!buf || buf_len == 0)
 		return "invalid";
@@ -249,16 +267,10 @@ const char *gxfp_tls_backend_strerror(int err, char *buf, size_t buf_len)
 	}
 
 	pos = (err < 0) ? -err : err;
-	s = strerror(pos);
-	if (s && strncmp(s, "Unknown error", 13) != 0) {
-		snprintf(buf, buf_len, "%s", s);
-		return buf;
-	}
-
 	mbedtls_strerror((err < 0) ? err : -pos, buf, buf_len);
 	if (buf[0] != '\0' && strncmp(buf, "UNKNOWN ERROR CODE", 18) != 0)
 		return buf;
 
-	snprintf(buf, buf_len, "Unknown error %d", pos);
+	snprintf(buf, buf_len, "Mbed TLS error %d", pos);
 	return buf;
 }

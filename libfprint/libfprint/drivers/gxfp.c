@@ -125,6 +125,28 @@ gxfp_error_from_errno (int err, const char *what)
                       "%s: %s", what, g_strerror (pos));
 }
 
+static GError *
+gxfp_error_from_tls (const struct gxfp_tls_session *tls, int err,
+                     const char *what)
+{
+  enum gxfp_tls_error_domain domain;
+  char buf[256];
+
+  if (!tls || err == 0 ||
+      gxfp_tls_session_state (tls) != GXFP_TLS_HS_ERROR ||
+      err != gxfp_tls_session_error (tls))
+    return gxfp_error_from_errno (err, what);
+
+  domain = gxfp_tls_session_error_domain (tls);
+  if (domain == GXFP_TLS_ERROR_ERRNO)
+    return gxfp_error_from_errno (err, what);
+
+  gxfp_tls_session_error_string (tls, buf, sizeof (buf));
+  return g_error_new (G_IO_ERROR, G_IO_ERROR_FAILED,
+                      "%s: %s [domain=%s]", what, buf,
+                      gxfp_tls_error_domain_name (domain));
+}
+
 static gboolean
 gxfp_task_expired (FpiDeviceGxfp *self)
 {
@@ -448,7 +470,7 @@ gxfp_activate_ssm_handler (FpiSsm *ssm, FpDevice *dev)
         r = gxfp_poll_records (self, NULL);
         if (r < 0)
           {
-            fpi_ssm_mark_failed (ssm, gxfp_error_from_errno (r, "TLS receive"));
+            fpi_ssm_mark_failed (ssm, gxfp_error_from_tls (&self->tls, r, "TLS receive"));
             return;
           }
 
@@ -458,7 +480,7 @@ gxfp_activate_ssm_handler (FpiSsm *ssm, FpDevice *dev)
         else if (r == -EAGAIN)
           gxfp_schedule_retry (self, ssm);
         else
-          fpi_ssm_mark_failed (ssm, gxfp_error_from_errno (r, "TLS handshake"));
+          fpi_ssm_mark_failed (ssm, gxfp_error_from_tls (&self->tls, r, "TLS handshake"));
       }
       break;
 
@@ -505,7 +527,7 @@ gxfp_activate_ssm_handler (FpiSsm *ssm, FpDevice *dev)
 
       r = gxfp_pull_plain (self);
       if (r < 0)
-        fpi_ssm_mark_failed (ssm, gxfp_error_from_errno (r, "reference decrypt"));
+        fpi_ssm_mark_failed (ssm, gxfp_error_from_tls (&self->tls, r, "reference decrypt"));
       else if (self->plain.have_normal)
         fpi_ssm_next_state (ssm);
       else
@@ -626,7 +648,7 @@ gxfp_capture_ssm_handler (FpiSsm *ssm, FpDevice *dev)
 
       r = gxfp_pull_plain (self);
       if (r < 0)
-        fpi_ssm_mark_failed (ssm, gxfp_error_from_errno (r, "capture decrypt"));
+        fpi_ssm_mark_failed (ssm, gxfp_error_from_tls (&self->tls, r, "capture decrypt"));
       else if (self->plain.have_normal)
         fpi_ssm_next_state (ssm);
       else

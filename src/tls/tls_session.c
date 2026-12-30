@@ -7,11 +7,14 @@
 
 #include <errno.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 
 struct gxfp_tls_session_impl {
 	struct gxfp_dev *dev;
 	enum gxfp_tls_hs_state state;
 	int err;
+	enum gxfp_tls_error_domain err_domain;
 	struct gxfp_tls_backend *backend;
 };
 
@@ -91,6 +94,7 @@ int gxfp_tls_session_feed_cipher(struct gxfp_tls_session *svc,
 	r = gxfp_tls_backend_feed_cipher_record(s->backend, rec, rec_len);
 	if (r < 0) {
 		s->err = r;
+		s->err_domain = GXFP_TLS_ERROR_PROTOCOL;
 		s->state = GXFP_TLS_HS_ERROR;
 	}
 	return r;
@@ -110,17 +114,24 @@ int gxfp_tls_session_handshake_step(struct gxfp_tls_session *svc)
 	if (s->state == GXFP_TLS_HS_CONNECTED)
 		return 1;
 
-	r = gxfp_tls_backend_handshake_step(s->backend);
-	if (r == 1) {
-		s->state = GXFP_TLS_HS_CONNECTED;
-		return 1;
-	}
-	if (r == -EAGAIN)
-		return -EAGAIN;
+	{
+		enum gxfp_tls_backend_error_domain domain;
 
-	s->err = r;
-	s->state = GXFP_TLS_HS_ERROR;
-	return r;
+		r = gxfp_tls_backend_handshake_step(s->backend, &domain);
+		if (r == 1) {
+			s->state = GXFP_TLS_HS_CONNECTED;
+			s->err_domain = GXFP_TLS_ERROR_NONE;
+			return 1;
+		}
+		if (r == -EAGAIN)
+			return -EAGAIN;
+
+		s->err = r;
+		s->err_domain = (domain == GXFP_TLS_BACKEND_ERR_MBEDTLS) ?
+			GXFP_TLS_ERROR_MBEDTLS : GXFP_TLS_ERROR_ERRNO;
+		s->state = GXFP_TLS_HS_ERROR;
+		return r;
+	}
 }
 
 int gxfp_tls_session_pull_plain(struct gxfp_tls_session *svc,
@@ -128,11 +139,24 @@ int gxfp_tls_session_pull_plain(struct gxfp_tls_session *svc,
 				size_t out_cap,
 				size_t *out_len)
 {
+	struct gxfp_tls_session_impl *s;
+	int r;
+
 	if (!svc || !svc->impl || !out || out_cap == 0 || !out_len)
 		return -EINVAL;
-	return gxfp_tls_backend_pull_plain(
-		((struct gxfp_tls_session_impl *)svc->impl)->backend,
-		out, out_cap, out_len);
+	s = (struct gxfp_tls_session_impl *)svc->impl;
+	{
+		enum gxfp_tls_backend_error_domain domain;
+
+		r = gxfp_tls_backend_pull_plain(s->backend, out, out_cap,
+						out_len, &domain);
+		if (r < 0 && r != -EAGAIN) {
+			s->err = r;
+			s->err_domain = (domain == GXFP_TLS_BACKEND_ERR_MBEDTLS) ?
+				GXFP_TLS_ERROR_MBEDTLS : GXFP_TLS_ERROR_ERRNO;
+		}
+	}
+	return r;
 }
 
 enum gxfp_tls_hs_state gxfp_tls_session_state(const struct gxfp_tls_session *svc)
@@ -153,7 +177,48 @@ int gxfp_tls_session_error(const struct gxfp_tls_session *svc)
 	return s->err;
 }
 
-const char *gxfp_tls_session_strerror(int err, char *buf, size_t buf_len)
+enum gxfp_tls_error_domain
+gxfp_tls_session_error_domain(const struct gxfp_tls_session *svc)
 {
-	return gxfp_tls_backend_strerror(err, buf, buf_len);
+	const struct gxfp_tls_session_impl *s;
+	if (!svc || !svc->impl)
+		return GXFP_TLS_ERROR_ERRNO;
+	s = (const struct gxfp_tls_session_impl *)svc->impl;
+	return s->err_domain;
+}
+
+const char *gxfp_tls_session_error_string(const struct gxfp_tls_session *svc,
+					  char *buf, size_t buf_len)
+{
+	const struct gxfp_tls_session_impl *s;
+
+	if (!svc || !svc->impl || !buf || buf_len == 0)
+		return NULL;
+	s = (const struct gxfp_tls_session_impl *)svc->impl;
+	if (s->err_domain == GXFP_TLS_ERROR_MBEDTLS)
+		return gxfp_tls_backend_mbedtls_strerror(s->err, buf, buf_len);
+	if (s->err == 0) {
+		snprintf(buf, buf_len, "Success");
+		return buf;
+	}
+	if (s->err_domain == GXFP_TLS_ERROR_ERRNO)
+		snprintf(buf, buf_len, "%s", strerror(-s->err));
+	else
+		snprintf(buf, buf_len, "TLS protocol error %d", s->err);
+	return buf;
+}
+
+const char *gxfp_tls_error_domain_name(enum gxfp_tls_error_domain domain)
+{
+	switch (domain) {
+	case GXFP_TLS_ERROR_ERRNO:
+		return "errno";
+	case GXFP_TLS_ERROR_MBEDTLS:
+		return "mbedtls";
+	case GXFP_TLS_ERROR_PROTOCOL:
+		return "protocol";
+	case GXFP_TLS_ERROR_NONE:
+	default:
+		return "none";
+	}
 }
